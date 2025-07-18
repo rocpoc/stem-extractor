@@ -4,7 +4,13 @@ import subprocess
 import logging
 import sys
 import tkinter as tk
-from tkinter import END
+from tkinter import END, filedialog
+# Add import for drag-and-drop
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+    DND_AVAILABLE = True
+except ImportError:
+    DND_AVAILABLE = False
 
 # Configure logging to output to the terminal
 logging.basicConfig(
@@ -160,14 +166,19 @@ def run_pipeline(url):
             file_path = os.path.join(DOWNLOAD_DIR, file)
             process_audio_with_demucs(file_path)
 
+def is_valid_audio_file(filepath):
+    """Check if the file is a valid audio file for stem extraction."""
+    valid_exts = ['.wav', '.mp3', '.flac', '.ogg', '.m4a']
+    return os.path.splitext(filepath)[1].lower() in valid_exts
+
 class App:
     def __init__(self, master):
         self.master = master
         master.title("YouTube Playlist to Stem Extractor")
-        master.geometry("500x200")
+        master.geometry("500x260")
         master.configure(bg="white")
 
-        self.label = tk.Label(master, text="Enter YouTube Playlist or Video URL:", bg="white", fg="black", font=("Helvetica", 12))
+        self.label = tk.Label(master, text="Enter YouTube Playlist/Video URL or select a local audio file:", bg="white", fg="black", font=("Helvetica", 12))
         self.label.pack(pady=10)
 
         self.entry = tk.Entry(master, width=50, bg="white", fg="black", font=("Helvetica", 12), relief="solid", borderwidth=1)
@@ -176,25 +187,72 @@ class App:
         self.run_button = tk.Button(master, text="Run Pipeline", command=self.on_run_pipeline, bg="white", fg="black", font=("Helvetica", 12))
         self.run_button.pack(pady=10)
 
+        self.file_button = tk.Button(master, text="Select Audio File", command=self.on_select_file, bg="white", fg="black", font=("Helvetica", 12))
+        self.file_button.pack(pady=5)
+
+        if DND_AVAILABLE:
+            self.dnd_label = tk.Label(master, text="Or drag and drop an audio file here", bg="#f0f0f0", fg="gray", font=("Helvetica", 11), relief="ridge", borderwidth=2, width=45, height=2)
+            self.dnd_label.pack(pady=5)
+            self.dnd_label.drop_target_register(DND_FILES)
+            self.dnd_label.dnd_bind('<<Drop>>', self.on_drop_file)
+        else:
+            self.dnd_label = None
+
         self.status_label = tk.Label(master, text="", bg="white", fg="black", font=("Helvetica", 12))
         self.status_label.pack(pady=5)
 
+        self.selected_file = None
+
+    def on_select_file(self):
+        file_path = filedialog.askopenfilename(title="Select Audio File", filetypes=[("Audio Files", ".wav .mp3 .flac .ogg .m4a")])
+        if file_path and is_valid_audio_file(file_path):
+            self.selected_file = file_path
+            self.status_label.config(text=f"Selected file: {os.path.basename(file_path)}")
+            self.entry.delete(0, END)
+        elif file_path:
+            self.status_label.config(text="Invalid file type selected.")
+
+    def on_drop_file(self, event):
+        file_path = event.data.strip()
+        if file_path.startswith('{') and file_path.endswith('}'):
+            file_path = file_path[1:-1]  # Remove curly braces on macOS
+        if is_valid_audio_file(file_path):
+            self.selected_file = file_path
+            self.status_label.config(text=f"Dropped file: {os.path.basename(file_path)}")
+            self.entry.delete(0, END)
+        else:
+            self.status_label.config(text="Invalid file type dropped.")
+
     def on_run_pipeline(self):
         url = self.entry.get().strip()
-        if not url:
-            self.status_label.config(text="Please enter a valid URL.")
-            return
-        self.status_label.config(text="Running pipeline...")
-        try:
-            run_pipeline(url)
-            self.status_label.config(text="Pipeline completed successfully.")
-        except Exception as e:
-            logging.error("Unexpected error in pipeline: %s", e)
-            self.status_label.config(text="An error occurred. Check log for details.")
-        finally:
-            self.entry.delete(0, END)
+        if self.selected_file:
+            self.status_label.config(text="Processing local file...")
+            try:
+                process_audio_with_demucs(self.selected_file)
+                self.status_label.config(text="Stem extraction completed.")
+            except Exception as e:
+                logging.error("Error processing local file: %s", e)
+                self.status_label.config(text="An error occurred. Check log for details.")
+            finally:
+                self.selected_file = None
+        elif url:
+            self.status_label.config(text="Running pipeline...")
+            try:
+                run_pipeline(url)
+                self.status_label.config(text="Pipeline completed successfully.")
+            except Exception as e:
+                logging.error("Unexpected error in pipeline: %s", e)
+                self.status_label.config(text="An error occurred. Check log for details.")
+            finally:
+                self.entry.delete(0, END)
+        else:
+            self.status_label.config(text="Please enter a valid URL or select a file.")
 
+# Main entry point
 if __name__ == '__main__':
-    root = tk.Tk()
+    if DND_AVAILABLE:
+        root = TkinterDnD.Tk()
+    else:
+        root = tk.Tk()
     app = App(root)
     root.mainloop()
